@@ -1,7 +1,7 @@
 {
   "apiVersion": "agentcanvas.plugin/v1",
   "id": "agentcanvas.mediatools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "MediaTools image bindings",
   "description": "Attach completed or running MediaTools image jobs to AgentCanvas image elements and galleries.",
   "license": "MIT",

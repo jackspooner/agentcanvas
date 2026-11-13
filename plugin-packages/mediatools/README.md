@@ -1,8 +1,8 @@
 # MediaTools image bindings
 
 `agentcanvas.mediatools` is an optional extension that attaches an existing
-MediaTools image job to a single-image Gallery element or an existing gallery
-item. It does not submit image-generation jobs. It polls the supplied job, reads its completed
+MediaTools image operation to a single-image Gallery element or an existing gallery
+item. It does not submit image-generation jobs. It collects the supplied operation, reads its completed
 output from the configured MediaTools output directory, and admits that file
 through the Filesystem Images extension. Gallery changes go through the Gallery
 authoring capability.
@@ -50,15 +50,19 @@ AgentCanvas after installing or changing configuration.
 
 ## Bind an existing job
 
-Use the `agentcanvas_mediatools__bind` tool with a MediaTools `runId` that
-already exists. The example creates a single-image Gallery element on an
+Use the `agentcanvas_mediatools__bind` tool with an existing MediaTools
+`operationId`. Historical `runId` bindings remain supported; supply exactly one
+identity. Both paths collect through `media_operation`, with no submission or
+regeneration. Manual-delivery operations are collected by the same worker;
+retryable publication failures retain the original identity and retry collection.
+The example creates a single-image Gallery element on an
 existing canvas:
 
 ```json
 {
   "bindingId": "render-42",
   "canvasId": "design-board",
-  "runId": "existing-image-job-id",
+  "operationId": "existing-media-operation-id",
   "target": { "kind": "image", "x": 40, "y": 40 },
   "alt": "Concept image"
 }

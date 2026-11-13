@@ -5,11 +5,16 @@ const elementId = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'
 export const bindInputSchema: JsonObject = {
   type: 'object',
   additionalProperties: false,
-  required: ['bindingId', 'canvasId', 'runId', 'target'],
+  required: ['bindingId', 'canvasId', 'target'],
+  oneOf: [
+    { properties: { runId: {} }, required: ['runId'] },
+    { properties: { operationId: {} }, required: ['operationId'] }
+  ],
   properties: {
     bindingId: idSchema,
     canvasId: { type: 'string', minLength: 1, maxLength: 128 },
     runId: { type: 'string', minLength: 1, maxLength: 256 },
+    operationId: { type: 'string', minLength: 1, maxLength: 1024 },
     outputIndex: { type: 'integer', minimum: 0 },
     caption: { type: 'string', maxLength: 2000 },
     alt: { type: 'string', maxLength: 2000 },
@@ -56,11 +61,16 @@ export const bindInputSchema: JsonObject = {
 export const publicBindingSchema: JsonObject = {
   type: 'object',
   additionalProperties: false,
-  required: ['bindingId', 'canvasId', 'runId', 'outputIndex', 'elementId', 'itemId', 'status'],
+  required: ['bindingId', 'canvasId', 'outputIndex', 'elementId', 'itemId', 'status'],
+  oneOf: [
+    { properties: { runId: {} }, required: ['runId'] },
+    { properties: { operationId: {} }, required: ['operationId'] }
+  ],
   properties: {
     bindingId: idSchema,
     canvasId: { type: 'string' },
     runId: { type: 'string' },
+    operationId: { type: 'string' },
     outputIndex: { type: 'integer', minimum: 0 },
     elementId,
     itemId: elementId,

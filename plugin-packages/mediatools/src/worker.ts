@@ -265,9 +265,12 @@ export class BindingWorker {
             await this.promote(record);
             continue;
           }
-          const group = groups.get(record.request.runId) ?? [];
+          const identity = JSON.stringify(
+            record.request.operationId ? { operationId: record.request.operationId } : { runId: record.request.runId }
+          );
+          const group = groups.get(identity) ?? [];
           group.push(record);
-          groups.set(record.request.runId, group);
+          groups.set(identity, group);
         } catch (error) {
           await this.recover(error, record);
         }
@@ -281,10 +284,38 @@ export class BindingWorker {
         selected.map(async (runId) => {
           const members = groups.get(runId)!;
           try {
-            const job = await this.client.imageJob(
-              { runId, destination: this.config.outputDirectory, returnInline: false },
+            const target = members[0].request;
+            const receipt = await this.client.mediaOperation(
+              {
+                schemaVersion: 2,
+                action: 'collect',
+                ...(target.operationId
+                  ? { operationId: target.operationId }
+                  : { owner: { taskType: 'image', id: target.runId! } }),
+                options: { destination: this.config.outputDirectory, returnInline: false }
+              },
               { signal: this.signal }
             );
+            const operation = receipt.operation;
+            const problem = receipt.problem ?? operation?.problem ?? operation?.delivery.problem;
+            if (problem)
+              throw new MediaToolsClientError(
+                'tool',
+                String(problem.code ?? 'media_collection_unavailable'),
+                problem.retryable !== false,
+                'Existing media output could not be collected.'
+              );
+            if (!operation)
+              throw new MediaToolsClientError(
+                'protocol',
+                'media_receipt_missing',
+                true,
+                'MediaTools returned no operation receipt.'
+              );
+            const job = {
+              status: operation.state,
+              files: operation.result.files as BindingRecord['file'][] | undefined
+            };
             this.signal.throwIfAborted();
             for (const record of members) {
               try {
@@ -304,7 +335,7 @@ export class BindingWorker {
                     'Image generation was cancelled. Attach a different job to try again.'
                   );
                 } else if (job.status === 'completed') {
-                  const file = job.files[record.request.outputIndex ?? 0];
+                  const file = job.files?.[record.request.outputIndex ?? 0];
                   if (!file) {
                     await this.fail(
                       record,
@@ -318,7 +349,7 @@ export class BindingWorker {
                   await this.save(record);
                   await this.promote(record);
                 } else {
-                  record.status = job.status;
+                  record.status = job.status === 'queued' ? 'queued' : 'running';
                   await this.save(record);
                 }
               } catch (error) {

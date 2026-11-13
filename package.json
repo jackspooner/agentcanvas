@@ -82,7 +82,7 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "semver": "^7.8.5",
-    "media-tools-mcp": "git+https://github.com/jackspooner/MediaToolsMcp.git#f2418d5bb25b4fb21d55c3493114315fa14a59ef"
+    "media-tools-mcp": "git+https://github.com/jackspooner/MediaToolsMcp.git#b4ebba43cfa4ca765bc84882a505c8eb8e6dd200"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",

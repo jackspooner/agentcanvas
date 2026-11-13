@@ -9,7 +9,8 @@ export type BindingTarget =
 export interface BindInput {
   bindingId: string;
   canvasId: string;
-  runId: string;
+  runId?: string;
+  operationId?: string;
   outputIndex?: number;
   target: BindingTarget;
   caption?: string;
@@ -45,7 +46,7 @@ export function publicBinding(record: BindingRecord): JsonObject {
   return {
     bindingId: record.request.bindingId,
     canvasId: record.request.canvasId,
-    runId: record.request.runId,
+    ...(record.request.runId ? { runId: record.request.runId } : { operationId: record.request.operationId! }),
     outputIndex: record.request.outputIndex ?? 0,
     elementId: record.elementId,
     itemId: record.itemId,

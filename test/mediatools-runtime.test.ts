@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { MediaTaskOperation, MediaTaskReceipt } from 'media-tools-mcp/client';
 import { createMcpV2Server } from '../src/mcp-v2/server.js';
 import { preparePluginRuntime } from '../src/plugin-runtime/index.js';
 import { createV2App, createV2Runtime } from '../src/server-v2.js';
@@ -65,12 +66,17 @@ function fixtureRoot(): { root: string; pluginsRoot: string; outputRoot: string;
   return { root, pluginsRoot, outputRoot, outsideRoot };
 }
 
-type Job = { status: 'queued' | 'running' | 'completed' | 'failed'; file?: string };
+type Job = {
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  file?: string;
+  collectionFailures?: number;
+};
 
 async function startMediaTools(
   jobs: Map<string, Job>
-): Promise<{ baseUrl: string; requestCount(): number; close(): Promise<void> }> {
+): Promise<{ baseUrl: string; calls: MediaTaskOperation[]; requestCount(): number; close(): Promise<void> }> {
   let requestCount = 0;
+  const calls: MediaTaskOperation[] = [];
   const server = http.createServer(async (request, response) => {
     requestCount += 1;
     if (request.method === 'OPTIONS') {
@@ -84,23 +90,63 @@ async function startMediaTools(
       return;
     }
     const mcp = new McpServer({ name: 'agentcanvas-runtime-test', version: '1.0.0' });
-    mcp.registerTool('image_job', { inputSchema: { runId: z.string() } }, async ({ runId }) => {
-      const job = jobs.get(runId as string) ?? { status: 'failed' as const };
-      const files =
-        job.status === 'completed' && job.file
-          ? [
-              {
-                type: 'file',
-                path: job.file,
-                sha256: crypto.createHash('sha256').update(fs.readFileSync(job.file)).digest('hex'),
-                byteSize: fs.statSync(job.file).size,
-                mimeType: 'image/png'
-              }
-            ]
-          : [];
-      const result = { mediaType: 'image', status: job.status, runId, files };
-      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
-    });
+    mcp.registerTool(
+      'media_operation',
+      {
+        inputSchema: {
+          schemaVersion: z.literal(2),
+          action: z.literal('collect'),
+          operationId: z.string().optional(),
+          owner: z.object({ taskType: z.literal('image'), id: z.string() }).optional(),
+          options: z.object({ destination: z.string(), returnInline: z.literal(false) })
+        }
+      },
+      async (input) => {
+        calls.push(structuredClone(input));
+        const id = input.operationId ?? input.owner!.id;
+        const job = jobs.get(id) ?? { status: 'failed' as const };
+        const collectionFailed = (job.collectionFailures ?? 0) > 0;
+        if (collectionFailed) job.collectionFailures = (job.collectionFailures ?? 0) - 1;
+        const files =
+          job.status === 'completed' && job.file && !collectionFailed
+            ? [
+                {
+                  type: 'file',
+                  path: job.file,
+                  sha256: crypto.createHash('sha256').update(fs.readFileSync(job.file)).digest('hex'),
+                  byteSize: fs.statSync(job.file).size,
+                  mimeType: 'image/png'
+                }
+              ]
+            : [];
+        const result: MediaTaskReceipt = {
+          schemaVersion: 2,
+          requestId: `request-${calls.length}`,
+          operation: {
+            id,
+            taskType: 'image',
+            idempotencyKey: `key-${id}`,
+            state: job.status,
+            revision: calls.length,
+            cursor: String(calls.length),
+            createdAt: '2026-11-12T12:00:00.000Z',
+            supportedActions: ['status', 'collect'],
+            owner: { operation: 'image_generate', id: input.owner?.id ?? `owner-${id}`, idempotencyKey: `key-${id}` },
+            delivery: {
+              mode: 'manual',
+              state: collectionFailed ? 'failed' : job.status === 'completed' ? 'completed' : 'manual',
+              ...(collectionFailed
+                ? {
+                    problem: { code: 'media_delivery_failed', retryable: true, detail: `Private path ${job.file}` }
+                  }
+                : {})
+            },
+            result: { files }
+          }
+        };
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      }
+    );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await mcp.connect(transport);
@@ -116,6 +162,7 @@ async function startMediaTools(
   });
   return {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    calls,
     requestCount: () => requestCount,
     async close() {
       if (!server.listening) return;
@@ -249,7 +296,10 @@ describe('MediaTools binding runtime boundaries', () => {
     }
   });
 
-  it('projects pending, running, and completed states through MCP, HTTP, snapshots, and canonical Gallery data', async () => {
+  it.each([
+    'runId',
+    'operationId'
+  ] as const)('projects delayed manual %s completion through MCP, HTTP, snapshots, and Gallery data', async (identity) => {
     const fixture = fixtureRoot();
     const jobs = new Map<string, Job>([['job-1', { status: 'queued' }]]);
     const media = await startMediaTools(jobs);
@@ -270,7 +320,7 @@ describe('MediaTools binding runtime boundaries', () => {
       const input = {
         bindingId: 'generated-1',
         canvasId,
-        runId: 'job-1',
+        [identity]: 'job-1',
         target: { kind: 'append', elementId: 'gallery', itemId: 'generated-1' },
         caption: 'Generated caption',
         alt: 'Generated image'
@@ -392,6 +442,15 @@ describe('MediaTools binding runtime boundaries', () => {
       expect(svg).toContain('2 / 3');
       expect(svg).not.toContain(fixture.outputRoot);
       expect(svg).not.toContain('generated-1');
+      expect(media.calls.length).toBeGreaterThanOrEqual(2);
+      for (const call of media.calls) {
+        expect(call).toEqual({
+          schemaVersion: 2,
+          action: 'collect',
+          ...(identity === 'operationId' ? { operationId: 'job-1' } : { owner: { taskType: 'image', id: 'job-1' } }),
+          options: { destination: fixture.outputRoot, returnInline: false }
+        });
+      }
     } finally {
       await api.client.close();
       await api.server.server.close();
@@ -530,6 +589,101 @@ describe('MediaTools binding runtime boundaries', () => {
       else process.env.AGENT_CANVAS_MEDIATOOLS_TOKEN = originalToken;
     }
   }, 15_000);
+
+  it('retains a canonical binding across restart and retries failed collection without submission', async () => {
+    const fixture = fixtureRoot();
+    const outputFile = path.join(fixture.outputRoot, 'retried.png');
+    fs.writeFileSync(outputFile, Buffer.from('retained manual image'));
+    const media = await startMediaTools(
+      new Map([['original-operation', { status: 'completed', file: outputFile, collectionFailures: 1 }]])
+    );
+    fs.writeFileSync(
+      path.join(fixture.pluginsRoot, 'agentcanvas.mediatools', 'plugin.config.json'),
+      JSON.stringify({ baseUrl: media.baseUrl, outputDirectory: fixture.outputRoot, filesystemRootId: 'workspace2' })
+    );
+    const originalToken = process.env.AGENT_CANVAS_MEDIATOOLS_TOKEN;
+    process.env.AGENT_CANVAS_MEDIATOOLS_TOKEN = token;
+    const options = { pluginsRoot: fixture.pluginsRoot, databasePath: path.join(fixture.root, 'retained.sqlite') };
+    let runtime = await createV2Runtime(options);
+    let api = mcpClient(runtime);
+    try {
+      const canvasId = await createCanvas(createV2App(runtime));
+      const input = {
+        bindingId: 'retained-binding',
+        canvasId,
+        operationId: 'original-operation',
+        target: { kind: 'image', x: 40, y: 50 }
+      };
+      await api.connect();
+      const bound = await api.client.callTool({ name: 'agentcanvas_mediatools__bind', arguments: input });
+      expect(bound.structuredContent).toMatchObject({
+        binding: { operationId: 'original-operation', status: 'queued' }
+      });
+      await vi.waitFor(
+        async () => {
+          const failedCollection = await api.client.callTool({
+            name: 'agentcanvas_mediatools__get_binding',
+            arguments: { bindingId: input.bindingId }
+          });
+          expect(failedCollection.structuredContent).toMatchObject({
+            binding: { status: 'queued', operationId: 'original-operation', error: { retryable: true } }
+          });
+          expect(JSON.stringify(failedCollection)).not.toContain(fixture.root);
+        },
+        { timeout: 7500, interval: 100 }
+      );
+      expect(media.calls).toHaveLength(1);
+      await api.client.close();
+      await api.server.server.close();
+      runtime.dispose();
+
+      runtime = await createV2Runtime(options);
+      api = mcpClient(runtime);
+      await api.connect();
+      await vi.waitFor(
+        async () => {
+          const retained = await api.client.callTool({
+            name: 'agentcanvas_mediatools__list_bindings',
+            arguments: { canvasId }
+          });
+          expect(retained.structuredContent).toMatchObject({
+            bindings: [
+              {
+                bindingId: input.bindingId,
+                operationId: 'original-operation',
+                status: 'completed',
+                source: {
+                  provider: 'agentcanvas.filesystem-images',
+                  reference: { rootId: 'workspace2', path: 'retried.png' }
+                }
+              }
+            ]
+          });
+          expect(JSON.stringify(retained)).not.toContain(fixture.root);
+        },
+        { timeout: 7500, interval: 100 }
+      );
+      const duplicate = await api.client.callTool({ name: 'agentcanvas_mediatools__bind', arguments: input });
+      expect(duplicate.structuredContent).toMatchObject({ binding: { status: 'completed' } });
+      const projection = await (await createV2App(runtime).request(`/api/v1/canvases/${canvasId}`)).json();
+      expect(projection.canvas.elements).toHaveLength(1);
+      expect(media.calls).toEqual(
+        Array.from({ length: 2 }, () => ({
+          schemaVersion: 2,
+          action: 'collect',
+          operationId: 'original-operation',
+          options: { destination: fixture.outputRoot, returnInline: false }
+        }))
+      );
+    } finally {
+      await api.client.close();
+      await api.server.server.close();
+      runtime.dispose();
+      await media.close();
+      if (originalToken === undefined) delete process.env.AGENT_CANVAS_MEDIATOOLS_TOKEN;
+      else process.env.AGENT_CANVAS_MEDIATOOLS_TOKEN = originalToken;
+    }
+  }, 20_000);
 
   it('fails startup without a token or valid filesystem root and cancels the empty worker on disposal', async () => {
     const fixture = fixtureRoot();

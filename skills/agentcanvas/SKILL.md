@@ -112,11 +112,13 @@ summary where the public response permits it.
 Use optional `agentcanvas.mediatools` when the user wants an existing MediaTools
 image job placed when ready. Discover it with `canvas_list_plugins`, then fetch
 `canvas_get_extension_tool({pluginId:"agentcanvas.mediatools", toolName:"bind"})`
-and follow its live dispatcher/schema. It never submits generation. Example
+and follow its live dispatcher/schema. Supply exactly one `operationId` or
+historical image `runId`. It collects manual-delivery operations and retries
+publication with that original identity; it never submits generation. Example
 arguments for `canvas_mutate_extension_tool`:
 
 ```json
-{"pluginId":"agentcanvas.mediatools","toolName":"bind","arguments":{"bindingId":"scene-hero","canvasId":"existing-canvas-id","runId":"existing-image-job-id","target":{"kind":"image","x":-160,"y":-120},"caption":"Scene concept"}}
+{"pluginId":"agentcanvas.mediatools","toolName":"bind","arguments":{"bindingId":"scene-hero","canvasId":"existing-canvas-id","operationId":"existing-media-operation-id","target":{"kind":"image","x":-160,"y":-120},"caption":"Scene concept"}}
 ```
 
 Keep a stable caller-supplied binding ID; identical inputs resume an attachment,

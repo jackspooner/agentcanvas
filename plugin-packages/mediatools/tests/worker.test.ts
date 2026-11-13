@@ -23,6 +23,10 @@ const receipt = {
 };
 const file = { path: 'C:/outputs/result.png' } as ImageJobOutput['files'][number];
 const source: ImageSourceReference = { provider: 'agentcanvas.filesystem-images', reference: { id: 'saved-image' } };
+const mediaReceipt = (job: Partial<ImageJobOutput>) => ({
+  schemaVersion: 2,
+  operation: { state: job.status, result: job, delivery: { state: 'completed' } }
+});
 
 class MemoryKv implements NamespacedPluginKv {
   values = new Map<string, any>();
@@ -83,7 +87,7 @@ function fixture(job: any = { status: 'queued', files: [] }) {
     fromPath: vi.fn(async () => structuredClone(source))
   } as unknown as FilesystemImageAdmissionCapabilityV1;
   const client = {
-    imageJob: vi.fn(async () => structuredClone(job))
+    mediaOperation: vi.fn(async () => mediaReceipt(structuredClone(job)))
   } as unknown as MediaToolsClient;
   const diagnostics = { emit: vi.fn() } as unknown as PluginDiagnostics;
   const controller = new AbortController();
@@ -104,6 +108,35 @@ const imageInput = (overrides: Partial<BindInput> = {}): BindInput => ({
 });
 
 describe('MediaTools binding worker', () => {
+  it('collects a canonical operation by its original identity and retries publication without submitting', async () => {
+    const f = fixture({ status: 'completed', files: [file] });
+    const input = imageInput({ runId: undefined, operationId: 'mtask-original' });
+    await f.worker().bind(input, f.controller.signal);
+    (f.client.mediaOperation as any).mockResolvedValueOnce({
+      schemaVersion: 2,
+      operation: {
+        state: 'completed',
+        result: {},
+        delivery: { state: 'failed', problem: { code: 'media_delivery_unavailable', retryable: true } }
+      }
+    });
+    await f.worker().tick();
+    expect(await f.worker().get('bind1')).toMatchObject({
+      request: { operationId: 'mtask-original' },
+      error: { retryable: true }
+    });
+    await f.worker().tick(true);
+    expect(f.client.mediaOperation).toHaveBeenLastCalledWith(
+      {
+        schemaVersion: 2,
+        action: 'collect',
+        operationId: 'mtask-original',
+        options: { destination: config.outputDirectory, returnInline: false }
+      },
+      { signal: f.controller.signal }
+    );
+    expect(await f.worker().get('bind1')).toMatchObject({ status: 'completed', source });
+  });
   it('stops polling a cancelled job and keeps its binding as a terminal failure', async () => {
     const f = fixture({ status: 'cancelled', files: [] });
     await f.worker().bind(imageInput(), f.controller.signal);
@@ -113,7 +146,7 @@ describe('MediaTools binding worker', () => {
       error: { code: 'mediatools_job_cancelled' }
     });
     await f.worker().tick();
-    expect(f.client.imageJob).toHaveBeenCalledTimes(1);
+    expect(f.client.mediaOperation).toHaveBeenCalledTimes(1);
     expect(f.files.fromPath).not.toHaveBeenCalled();
     expect(f.gallery.replaceSource).not.toHaveBeenCalled();
   });
@@ -145,10 +178,12 @@ describe('MediaTools binding worker', () => {
     await f.worker().tick();
     expect(await f.worker().get('bind1')).toMatchObject({ status: 'running' });
 
-    (f.client.imageJob as any).mockResolvedValueOnce({
-      status: 'completed',
-      files: [{ path: 'C:/outputs/first.png' }, file]
-    });
+    (f.client.mediaOperation as any).mockResolvedValueOnce(
+      mediaReceipt({
+        status: 'completed',
+        files: [{ ...file, path: 'C:/outputs/first.png' }, file]
+      })
+    );
     await f.worker().tick();
     expect(f.files.fromPath).toHaveBeenCalledWith(file.path, config.filesystemRootId, f.controller.signal);
     expect(await f.worker().get('bind1')).toMatchObject({ status: 'completed', file, source });
@@ -229,7 +264,7 @@ describe('MediaTools binding worker', () => {
     } satisfies BindingRecord);
     f.items.set('bind1/bind1', bindingSource('bind1'));
     await f.worker().tick();
-    expect(f.client.imageJob).not.toHaveBeenCalled();
+    expect(f.client.mediaOperation).not.toHaveBeenCalled();
     expect(await f.worker().get('bind1')).toMatchObject({ status: 'completed', source });
   });
 
@@ -247,7 +282,7 @@ describe('MediaTools binding worker', () => {
 
     await f.worker().tick(true);
     expect(await f.worker().get('bind1')).toMatchObject({ status: 'completed', source });
-    expect(f.client.imageJob).toHaveBeenCalledTimes(1);
+    expect(f.client.mediaOperation).toHaveBeenCalledTimes(1);
     expect(f.files.fromPath).toHaveBeenCalledTimes(1);
   });
 
@@ -263,7 +298,7 @@ describe('MediaTools binding worker', () => {
     await f.worker().tick(true);
     expect(await f.worker().get('bind1')).toMatchObject({ status: 'completed', source });
     expect(f.gallery.replaceSource).toHaveBeenCalledTimes(1);
-    expect(f.client.imageJob).toHaveBeenCalledTimes(1);
+    expect(f.client.mediaOperation).toHaveBeenCalledTimes(1);
   });
 
   it('retries a revision conflict and marks removed or rebound targets superseded', async () => {
@@ -291,7 +326,7 @@ describe('MediaTools binding worker', () => {
     const f = fixture();
     await f.worker().bind(imageInput(), f.controller.signal);
     await f.worker().bind(imageInput({ bindingId: 'bind2' }), f.controller.signal);
-    (f.client.imageJob as any).mockRejectedValueOnce(
+    (f.client.mediaOperation as any).mockRejectedValueOnce(
       new MediaToolsClientError('transport', 'connection_lost', true, 'The response was lost.')
     );
     await f.worker().tick();
@@ -300,18 +335,20 @@ describe('MediaTools binding worker', () => {
       nextAttemptAt: expect.any(Number),
       backoffMs: 10000
     });
-    expect(f.client.imageJob).toHaveBeenCalledTimes(1);
+    expect(f.client.mediaOperation).toHaveBeenCalledTimes(1);
     await f.worker().tick(true);
-    expect(f.client.imageJob).toHaveBeenCalledTimes(2);
-    const request = { runId: 'run1', destination: config.outputDirectory, returnInline: false };
-    expect(f.client.imageJob).toHaveBeenNthCalledWith(1, request, { signal: f.controller.signal });
-    expect(f.client.imageJob).toHaveBeenNthCalledWith(2, request, { signal: f.controller.signal });
-    expect(f.client.imageJob).toHaveBeenLastCalledWith(
-      { runId: 'run1', destination: config.outputDirectory, returnInline: false },
-      { signal: f.controller.signal }
-    );
+    expect(f.client.mediaOperation).toHaveBeenCalledTimes(2);
+    const request = {
+      schemaVersion: 2,
+      action: 'collect',
+      owner: { taskType: 'image', id: 'run1' },
+      options: { destination: config.outputDirectory, returnInline: false }
+    };
+    expect(f.client.mediaOperation).toHaveBeenNthCalledWith(1, request, { signal: f.controller.signal });
+    expect(f.client.mediaOperation).toHaveBeenNthCalledWith(2, request, { signal: f.controller.signal });
+    expect(f.client.mediaOperation).toHaveBeenLastCalledWith(request, { signal: f.controller.signal });
 
-    (f.client.imageJob as any).mockResolvedValueOnce({ status: 'completed', files: [file] });
+    (f.client.mediaOperation as any).mockResolvedValueOnce(mediaReceipt({ status: 'completed', files: [file] }));
     await f.worker().tick(true);
     expect(await f.worker().get('bind2')).toMatchObject({ status: 'completed' });
   });
@@ -319,7 +356,7 @@ describe('MediaTools binding worker', () => {
   it('caps exponential retry backoff at 30 seconds', async () => {
     const f = fixture();
     await f.worker().bind(imageInput(), f.controller.signal);
-    (f.client.imageJob as any).mockRejectedValue(new Error('offline'));
+    (f.client.mediaOperation as any).mockRejectedValue(new Error('offline'));
     const worker = f.worker();
     for (const backoffMs of [10_000, 20_000, 30_000, 30_000, 30_000]) {
       await worker.tick(true);
@@ -348,7 +385,7 @@ describe('MediaTools binding worker', () => {
 
   it('treats an expired MediaTools job as a terminal binding failure', async () => {
     const f = fixture();
-    (f.client.imageJob as any).mockRejectedValue(
+    (f.client.mediaOperation as any).mockRejectedValue(
       new MediaToolsClientError('tool', 'job_expired', false, 'The job has expired.')
     );
     await f.worker().bind(imageInput(), f.controller.signal);

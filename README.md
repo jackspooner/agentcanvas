@@ -16,8 +16,9 @@ Current version: **0.3.0-alpha.6**.
   exports, video playback, and GLB model viewing. See [media setup](docs/getting-started.md#choose-an-image-source).
 - **Diagrams:** optional editable ERDs and Mermaid flowcharts, sequence, class,
   state, and ER diagrams, with visual controls and conversion. See [Diagrams](plugin-packages/diagrams/README.md).
-- **Image-job bindings:** attach existing MediaTools image jobs to canvas or
-  gallery slots and fill them when complete. See [MediaTools](plugin-packages/mediatools/README.md).
+- **Image bindings:** collect existing MediaTools operation IDs into canvas or
+  gallery slots when complete. Historical image-run bindings remain supported
+  through the canonical lifecycle interface. See [MediaTools](plugin-packages/mediatools/README.md).
 - **Durable canvases:** local SQLite persistence, revision checks,
   [themes](docs/canvas-themes.md), snapshots, and permanent canvas deletion.
 - **Sharing and embedding:** read-only share links and scoped iframe sessions
