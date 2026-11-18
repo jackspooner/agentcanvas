@@ -107,6 +107,22 @@ Never put raw invocation inputs, secrets, or sensitive row content into
 provenance, labels, or agent-facing logs; retain only an explicitly safe
 summary where the public response permits it.
 
+## Place local videos
+
+Discover `agentcanvas.filesystem-images` → `list-roots` for admitted root IDs,
+then `agentcanvas.video` → `place` for its live schema and mutation dispatcher.
+Pass a root ID and slash-separated relative path to an MP4, WebM or GIF:
+
+```json
+{"pluginId":"agentcanvas.video","toolName":"place","arguments":{"canvasId":"existing-board","source":{"rootId":"clips","path":"demo.mp4"},"x":32,"y":32,"width":480,"height":270,"autoplay":false}}
+```
+
+Omit `autoplay` to start playing muted. GIFs loop by default. Use `loop`
+to override. Check the placement receipt, then inspect the element. Verify
+movement, fullscreen or scrub previews in a browser when reporting playback.
+If resolution fails, check file access, relative path and size against the
+configured root. See [video playback](../../plugin-packages/video/README.md).
+
 ## Existing image jobs
 
 Use optional `agentcanvas.mediatools` when the user wants an existing MediaTools

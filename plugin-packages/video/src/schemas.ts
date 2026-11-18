@@ -13,12 +13,32 @@ export const assetReferenceSchema: JsonObject = {
   }
 };
 
+const sourceSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['rootId', 'path'],
+  properties: {
+    rootId: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,63}$' },
+    path: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 4096,
+      description: 'Slash-separated path to an MP4, WebM or GIF below the selected root.'
+    }
+  }
+};
+
 export const videoDataSchema: JsonSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   type: 'object',
   additionalProperties: false,
-  required: ['assetRef', 'controls', 'autoplay', 'loop', 'muted'],
+  required: ['controls', 'autoplay', 'loop', 'muted'],
+  oneOf: [
+    { properties: { source: true }, required: ['source'] },
+    { properties: { assetRef: true }, required: ['assetRef'] }
+  ],
   properties: {
+    source: sourceSchema,
     assetRef: assetReferenceSchema,
     posterAssetRef: { anyOf: [assetReferenceSchema, { type: 'null' }] },
     caption: { type: ['string', 'null'], maxLength: 2_000 },
@@ -47,18 +67,21 @@ export const placeVideoInputSchema: JsonSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   type: 'object',
   additionalProperties: false,
-  required: ['canvasId', 'assetRef', 'x', 'y'],
+  required: ['canvasId', 'source', 'x', 'y'],
   properties: {
     canvasId: { type: 'string', minLength: 1 },
     id: { type: 'string', minLength: 1 },
-    assetRef: assetReferenceSchema,
-    posterAssetRef: { anyOf: [assetReferenceSchema, { type: 'null' }] },
+    source: sourceSchema,
     caption: { type: ['string', 'null'], maxLength: 2_000 },
     alt: { type: ['string', 'null'], maxLength: 2_000 },
-    controls: { type: 'boolean' },
-    autoplay: { type: 'boolean' },
-    loop: { type: 'boolean' },
-    muted: { type: 'boolean' },
+    controls: {
+      type: 'boolean',
+      default: true,
+      description: 'Show transport controls. The mute toggle is always available.'
+    },
+    autoplay: { type: 'boolean', default: true },
+    loop: { type: 'boolean', description: 'Defaults to true for GIF and false for video.' },
+    muted: { type: 'boolean', default: true },
     x: { type: 'number' },
     y: { type: 'number' },
     width: { type: ['number', 'null'] },

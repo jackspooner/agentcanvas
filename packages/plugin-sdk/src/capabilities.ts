@@ -125,6 +125,11 @@ export interface GalleryAuthoringCapabilityV1 {
 }
 
 export const FILESYSTEM_IMAGE_ADMISSION_CAPABILITY = 'agentcanvas.filesystem-image-admission' as const;
+export const FILESYSTEM_VIDEO_CAPABILITY = 'agentcanvas.filesystem-video' as const;
+export interface FilesystemVideoCapabilityV1 {
+  validateSource(value: unknown): { rootId: string; path: string };
+  resource(source: unknown, signal: AbortSignal): Promise<OpaqueResourceHandle>;
+}
 export interface FilesystemImageAdmissionCapabilityV1 {
   /** Admit an existing file through this provider's configured root and content checks. */
   fromPath(absolutePath: string, rootId: string, signal: AbortSignal): Promise<ImageSourceReference>;

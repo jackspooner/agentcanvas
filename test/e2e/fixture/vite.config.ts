@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,7 +144,7 @@ function fixtureApi(): Plugin {
           return;
         }
         if (pathname === '/fixture-resources/video.mp4') {
-          sendBytes(response, 'video/mp4', new Uint8Array([0, 0, 0, 20, 102, 116, 121, 112, 105, 115, 111, 109]));
+          sendBytes(response, 'video/mp4', readFileSync(path.join(fixtureDirectory, 'videos/colors.mp4')));
           return;
         }
         if (pathname === '/fixture-resources/model.glb') {

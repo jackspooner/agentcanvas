@@ -1,25 +1,28 @@
 {
   "name": "@agentcanvas/plugin-video",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "First-party video element plugin for AgentCanvas.",
   "license": "MIT",
   "private": true,
   "type": "module",
   "files": [
     "agentcanvas.plugin.json",
-    "dist"
+    "dist",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && tsc -p tsconfig.json",
+    "build": "npm run clean && tsc -p tsconfig.json && vite build --config vite.browser.config.mjs",
     "check": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentcanvas/plugin-sdk": "0.3.0-alpha.3"
+    "@agentcanvas/plugin-sdk": "0.3.0-alpha.3",
+    "omggif": "1.0.10"
   },
   "devDependencies": {
-    "@agentcanvas/plugin-testkit": "0.3.0-alpha.1"
+    "@agentcanvas/plugin-testkit": "0.3.0-alpha.1",
+    "@types/omggif": "1.0.5"
   },
   "engines": {
     "node": ">=24.0.0"

@@ -1,8 +1,7 @@
 import type { CanvasElement, JsonObject } from '@agentcanvas/plugin-sdk';
 
 export interface VideoData {
-  assetRef: JsonObject;
-  posterAssetRef: JsonObject | null;
+  source: JsonObject | null;
   caption: string | null;
   alt: string | null;
   controls: boolean;
@@ -18,8 +17,7 @@ function object(value: unknown, label: string): JsonObject {
 
 export function videoData(element: Readonly<CanvasElement>): VideoData {
   return {
-    assetRef: object(element.data.assetRef, 'video.assetRef'),
-    posterAssetRef: element.data.posterAssetRef ? object(element.data.posterAssetRef, 'video.posterAssetRef') : null,
+    source: element.data.source ? object(element.data.source, 'video.source') : null,
     caption: typeof element.data.caption === 'string' ? element.data.caption : null,
     alt: typeof element.data.alt === 'string' ? element.data.alt : null,
     controls: element.data.controls === true,

@@ -1,9 +1,9 @@
 {
   "apiVersion": "agentcanvas.plugin/v1",
   "id": "agentcanvas.video",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "AgentCanvas video",
-  "description": "Assets-2-backed video elements with deterministic browser cleanup and snapshots.",
+  "description": "Play and scrub local MP4, WebM and GIF files from configured filesystem roots.",
   "license": "MIT",
   "entrypoints": {
     "server": "dist/server.mjs",
@@ -12,12 +12,12 @@
   "requires": {
     "hostApi": "^1.0.0",
     "plugins": {},
-    "capabilities": { "agentcanvas.assets": "^1.0.0" }
+    "capabilities": { "agentcanvas.filesystem-video": "^1.0.0" }
   },
   "provides": { "capabilities": {} },
-  "permissions": ["canvas.read", "canvas.mutate-own", "assets.read", "diagnostics.emit"],
+  "permissions": ["canvas.read", "canvas.mutate-own", "diagnostics.emit"],
   "contributes": {
-    "elements": [{ "name": "video", "schemaVersion": 1, "browser": true, "snapshot": "supported" }],
+    "elements": [{ "name": "video", "schemaVersion": 2, "browser": true, "snapshot": "supported" }],
     "tools": ["place"],
     "procedures": [],
     "migrations": ["legacy-video-v1"]

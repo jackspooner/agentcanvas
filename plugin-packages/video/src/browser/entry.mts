@@ -6,6 +6,10 @@ import type {
   RendererContext
 } from '@agentcanvas/plugin-sdk';
 
+import { createControls } from './controls.js';
+import { GifTimeline } from './gif.js';
+import { playerStyle } from './style.js';
+
 interface BrowserResource {
   url: string;
   mimeType: string;
@@ -19,149 +23,237 @@ function resource(runtime: Readonly<JsonObject> | null, key: string): BrowserRes
     : null;
 }
 
-async function objectUrl(source: BrowserResource, signal: AbortSignal, mimePrefix: string): Promise<string> {
-  const resolved = new URL(source.url, window.location.href);
-  if (resolved.origin !== window.location.origin) throw new Error('resource URL must be same-origin');
-  const response = await fetch(resolved, { signal, credentials: 'same-origin' });
-  if (!response.ok) throw new Error(`resource request failed with HTTP ${response.status}`);
-  const mimeType = (response.headers.get('content-type') ?? source.mimeType).split(';')[0].trim().toLowerCase();
-  if (!mimeType.startsWith(mimePrefix)) throw new Error(`resource MIME type ${mimeType || 'unknown'} is invalid`);
-  return URL.createObjectURL(await response.blob());
+async function readResource(source: BrowserResource, signal: AbortSignal): Promise<Blob> {
+  const url = new URL(source.url, window.location.href);
+  if (url.origin !== window.location.origin) throw new Error('Resource URL must be same-origin');
+  const response = await fetch(url, { signal, credentials: 'same-origin' });
+  if (!response.ok) throw new Error('Resource request failed');
+  const blob = await response.blob();
+  if (blob.type.split(';')[0].toLowerCase() !== source.mimeType.toLowerCase())
+    throw new Error('Unexpected resource MIME type');
+  return blob;
 }
 
 export function createVideoRenderer(): BrowserElementRenderer {
   return {
     type: 'agentcanvas.video/video',
-    schemaVersions: [1],
+    schemaVersions: [1, 2],
     placement: 'node',
     mount(root, initial) {
       const style = document.createElement('style');
-      style.textContent =
-        ':host{display:block;width:100%;height:100%}.frame{position:relative;width:100%;height:100%;overflow:hidden;border:var(--video-border-width,1px) solid var(--video-border,#334155);border-radius:var(--video-radius,8px);background:var(--video-background,#0f172a)}.media{display:block;width:100%;height:100%;object-fit:contain;background:#000}.caption{position:absolute;left:0;right:0;bottom:0;box-sizing:border-box;padding:8px 10px;background:var(--video-caption-background,#0f172a);color:var(--video-caption-color,#fff);font:600 13px/1.3 var(--video-font,Inter,Arial,sans-serif);pointer-events:none}.missing{display:grid;place-items:center;width:100%;height:100%;color:var(--video-muted,#cbd5e1);font:600 13px var(--video-font,Inter,Arial,sans-serif)}';
+      style.textContent = playerStyle;
       const frame = document.createElement('div');
       frame.className = 'frame';
       const video = document.createElement('video');
-      video.className = 'media';
-      video.dataset.agentcanvasInteractive = '';
+      video.playsInline = true;
+      const canvas = document.createElement('canvas');
+      for (const media of [video, canvas]) {
+        media.className = 'media';
+        media.dataset.agentcanvasInteractive = '';
+      }
+      canvas.hidden = true;
       const caption = document.createElement('div');
       caption.className = 'caption';
-      frame.append(video, caption);
+      const status = document.createElement('div');
+      status.className = 'status';
+      status.setAttribute('role', 'status');
+      frame.append(video, canvas, caption, status);
       root.replaceChildren(style, frame);
 
-      let disposed = false;
-      let generation = 0;
+      let latest = initial;
+      let gif: GifTimeline | null = null;
+      let gifTime = 0;
+      let stopFrames: (() => void) | null = null;
+      let sourceKey: string | undefined;
       let controller: AbortController | null = null;
       let sourceUrl: string | null = null;
       let posterUrl: string | null = null;
+      let configuredMute: boolean | undefined;
+      const lifetime = new AbortController();
+
+      const pause = () => {
+        stopFrames?.();
+        stopFrames = null;
+        video.pause();
+        controls.refresh();
+      };
+      const play = () => {
+        if (!gif) {
+          if (video.hasAttribute('src')) void video.play().catch(() => controls.refresh());
+          return;
+        }
+        if (stopFrames) return;
+        if (gifTime >= gif.duration) gifTime = 0;
+        stopFrames = latest.frames.subscribe(({ deltaMs }) => {
+          if (!gif) return;
+          gifTime += deltaMs / 1000;
+          if (gifTime >= gif.duration) {
+            if (video.loop) gifTime %= gif.duration;
+            else {
+              gifTime = gif.duration;
+              pause();
+            }
+          }
+          gif.draw(gifTime);
+          controls.refresh();
+        });
+        controls.refresh();
+      };
+      const controls = createControls(
+        frame,
+        {
+          time: () => (gif ? gifTime : video.currentTime),
+          duration: () => gif?.duration ?? video.duration,
+          paused: () => (gif ? !stopFrames : video.paused),
+          play,
+          pause,
+          seek(seconds) {
+            if (gif) {
+              gifTime = seconds;
+              gif.draw(seconds);
+            } else if (Number.isFinite(video.duration)) video.currentTime = seconds;
+          },
+          muted: () => video.muted,
+          toggleMute: () => {
+            video.muted = !video.muted;
+          },
+          drawPreview(ctx, width, height) {
+            if (!gif && video.readyState < 2) return;
+            const w = gif ? canvas.width : video.videoWidth;
+            const h = gif ? canvas.height : video.videoHeight;
+            if (!w || !h) return;
+            const scale = Math.min(width / w, height / h);
+            ctx.clearRect(0, 0, width, height);
+            ctx.drawImage(
+              gif ? canvas : video,
+              (width - w * scale) / 2,
+              (height - h * scale) / 2,
+              w * scale,
+              h * scale
+            );
+          }
+        },
+        lifetime.signal
+      );
+      video.onseeked = () => {
+        controls.drawPreview();
+        controls.refresh();
+      };
+      for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'volumechange', 'loadeddata'])
+        video.addEventListener(event, controls.refresh, { signal: lifetime.signal });
+
+      const fail = (message: string, code: string) => {
+        status.textContent = message;
+        latest.reportDiagnostic({
+          code,
+          severity: 'error',
+          message,
+          retryable: true,
+          pluginId: 'agentcanvas.video',
+          elementId: latest.element.id
+        });
+      };
+      video.onerror = () => {
+        if (sourceUrl && video.error)
+          fail('This video could not be decoded. Check the file and browser codec support.', 'video_decode_failed');
+      };
 
       const release = () => {
         controller?.abort();
-        controller = null;
-        video.pause();
+        pause();
+        gif = null;
+        gifTime = 0;
+        canvas.width = canvas.height = 0;
         video.removeAttribute('src');
         video.removeAttribute('poster');
         video.load();
         if (sourceUrl) URL.revokeObjectURL(sourceUrl);
         if (posterUrl) URL.revokeObjectURL(posterUrl);
-        sourceUrl = null;
-        posterUrl = null;
+        sourceUrl = posterUrl = null;
+        controls.reset();
       };
-
       const update = async (context: RendererContext): Promise<void> => {
-        generation += 1;
-        const requestedGeneration = generation;
-        release();
-        if (disposed) return;
-        const styleData = context.element.style ?? {};
-        frame.style.setProperty(
-          '--video-background',
-          typeof styleData.background === 'string' ? styleData.background : context.theme.colors.surfaceMuted
-        );
-        frame.style.setProperty(
-          '--video-border',
-          typeof styleData.borderColor === 'string' ? styleData.borderColor : context.theme.colors.border
-        );
-        frame.style.setProperty(
-          '--video-border-width',
-          `${typeof styleData.borderWidth === 'number' ? styleData.borderWidth : context.theme.shape.borderWidth}px`
-        );
-        frame.style.setProperty(
-          '--video-radius',
-          `${typeof styleData.borderRadius === 'number' ? styleData.borderRadius : context.theme.shape.radius}px`
-        );
-        frame.style.setProperty('--video-caption-background', context.theme.colors.surface);
-        frame.style.setProperty(
-          '--video-caption-color',
-          typeof styleData.color === 'string' ? styleData.color : context.theme.colors.text
-        );
-        frame.style.setProperty('--video-muted', context.theme.colors.textMuted);
-        frame.style.setProperty('--video-font', context.theme.typography.bodyFont);
-        caption.textContent = typeof context.element.data.caption === 'string' ? context.element.data.caption : '';
+        latest = context;
+        const data = context.element.data;
+        const settings = context.element.style ?? {};
+        const theme = context.theme;
+        frame.style.setProperty('--video-background', String(settings.background ?? theme.colors.surfaceMuted));
+        frame.style.setProperty('--video-border', String(settings.borderColor ?? theme.colors.border));
+        frame.style.setProperty('--video-border-width', `${settings.borderWidth ?? theme.shape.borderWidth}px`);
+        frame.style.setProperty('--video-radius', `${settings.borderRadius ?? theme.shape.radius}px`);
+        frame.style.setProperty('--video-font', theme.typography.bodyFont);
+        caption.textContent = typeof data.caption === 'string' ? data.caption : '';
         caption.hidden = !caption.textContent;
-        video.controls = context.element.data.controls === true;
-        video.autoplay = context.element.data.autoplay === true;
-        video.loop = context.element.data.loop === true;
-        video.muted = context.element.data.muted === true;
+        caption.style.color = typeof settings.color === 'string' ? settings.color : '';
+        for (const media of [canvas, video])
+          media.setAttribute('aria-label', String(data.alt ?? data.caption ?? 'Video'));
         const source = resource(context.runtime, 'source');
         const poster = resource(context.runtime, 'poster');
+        const key = JSON.stringify([source, poster]);
+        const changed = sourceKey !== key;
+        if (changed) release();
+        if (changed || configuredMute !== (data.muted !== false)) {
+          configuredMute = data.muted !== false;
+          video.muted = configuredMute;
+        }
+        video.autoplay = data.autoplay !== false;
+        video.loop = data.loop === true;
+        controls.setTransport(data.controls !== false);
+        controls.refresh();
+        if (!changed) return;
+        sourceKey = key;
+        status.textContent = '';
+        canvas.hidden = source?.mimeType !== 'image/gif';
+        video.hidden = !canvas.hidden;
         if (!source) {
-          context.reportDiagnostic({
-            code: 'video_resource_missing',
-            severity: 'error',
-            message: 'The video resource is unavailable.',
-            retryable: true,
-            pluginId: 'agentcanvas.video',
-            elementId: context.element.id
-          });
+          fail('Video unavailable. Check its file and configured root.', 'video_resource_missing');
           return;
         }
         controller = new AbortController();
-        const signal = AbortSignal.any([controller.signal, context.signal]);
-        const [sourceResult, posterResult] = await Promise.allSettled([
-          objectUrl(source, signal, 'video/'),
-          poster ? objectUrl(poster, signal, 'image/') : Promise.resolve(null)
-        ]);
-        if (disposed || requestedGeneration !== generation || signal.aborted) {
-          if (sourceResult.status === 'fulfilled') URL.revokeObjectURL(sourceResult.value);
-          if (posterResult.status === 'fulfilled' && posterResult.value) URL.revokeObjectURL(posterResult.value);
-          return;
+        const { signal } = controller;
+        if (poster)
+          void readResource(poster, signal)
+            .then((blob) => {
+              if (!signal.aborted) {
+                posterUrl = URL.createObjectURL(blob);
+                video.poster = posterUrl;
+              }
+            })
+            .catch(() => {
+              if (!signal.aborted)
+                context.reportDiagnostic({
+                  code: 'video_poster_failed',
+                  severity: 'warning',
+                  message: 'The video poster could not be loaded.',
+                  retryable: true,
+                  pluginId: 'agentcanvas.video',
+                  elementId: context.element.id
+                });
+            });
+        try {
+          const blob = await readResource(source, signal);
+          if (signal.aborted) return;
+          if (source.mimeType === 'image/gif') {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (signal.aborted) return;
+            gif = new GifTimeline(bytes, canvas);
+            if (video.autoplay) play();
+          } else {
+            sourceUrl = URL.createObjectURL(blob);
+            video.src = sourceUrl;
+            video.load();
+          }
+          controls.refresh();
+        } catch {
+          if (!signal.aborted)
+            fail('Video unavailable. Check its format, size and filesystem root.', 'video_resource_failed');
         }
-        if (sourceResult.status === 'rejected') {
-          context.reportDiagnostic({
-            code: 'video_resource_failed',
-            severity: 'error',
-            message: 'The video resource could not be loaded.',
-            retryable: true,
-            pluginId: 'agentcanvas.video',
-            elementId: context.element.id
-          });
-          return;
-        }
-        sourceUrl = sourceResult.value;
-        video.src = sourceUrl;
-        if (posterResult.status === 'fulfilled' && posterResult.value) {
-          posterUrl = posterResult.value;
-          video.poster = posterUrl;
-        } else if (posterResult.status === 'rejected') {
-          context.reportDiagnostic({
-            code: 'video_poster_failed',
-            severity: 'warning',
-            message: 'The video poster could not be loaded.',
-            retryable: true,
-            pluginId: 'agentcanvas.video',
-            elementId: context.element.id
-          });
-        }
-        video.load();
       };
-
       void update(initial);
       return {
         update,
         dispose() {
-          if (disposed) return;
-          disposed = true;
-          generation += 1;
+          lifetime.abort();
           release();
           root.replaceChildren();
         }

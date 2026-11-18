@@ -52,7 +52,7 @@ export function importLegacyVideo(legacy: Readonly<Record<string, unknown>>): Le
   const element: CanvasElement = {
     id: legacy.id,
     type: 'agentcanvas.video/video',
-    schemaVersion: 1,
+    schemaVersion: 2,
     x: finite(legacy.x, 'element.x'),
     y: finite(legacy.y, 'element.y'),
     data

@@ -42,7 +42,7 @@ The source packages exist under `plugin-packages/`. Building the catalog does no
 | `agentcanvas.assets2` | optional | `asset` | `place`, `get-details` | `details` | provides `agentcanvas.assets@1.0.0` |
 | `agentcanvas.gallery` | optional | `gallery` | `create`, `append-items`, `remove-item`, `reorder-items`, `set-cover`, `update-settings` | — | provider-neutral images through `agentcanvas.image-sources@1.0.0` |
 | `agentcanvas.image-overlays` | optional | `bbox`, `path` | `add-bbox`, `add-path`, `export-png`, `export-mask-zip` | `export-png`, `export-mask-zip` | requires Assets and snapshot resources |
-| `agentcanvas.video` | optional | `video` | `place` | — | requires Assets |
+| `agentcanvas.video` | optional | `video` | `place` | — | uses the filesystem extension's configured roots for MP4, WebM and GIF |
 | `agentcanvas.glb-viewer` | optional | `model` | `place` | `details` | requires Assets |
 
 Persisted types are host-derived, for example `agentcanvas.markdown/document`. MCP tool names are host-derived, for example `agentcanvas_markdown__add_document`.

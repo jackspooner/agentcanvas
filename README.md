@@ -13,7 +13,7 @@ Current version: **0.3.0-alpha.6**.
   [Markdown and card carousels](plugin-packages/markdown/README.md), and tables.
 - **Images and media:** optional local-file and [Assets-2](https://github.com/jackspooner/assets2)
   sources, [image galleries](plugin-packages/gallery/README.md), overlays and mask
-  exports, video playback, and GLB model viewing. See [media setup](docs/getting-started.md#choose-an-image-source).
+  exports, [MP4, WebM and animated GIF playback](plugin-packages/video/README.md) with fullscreen and thumbnail scrubbing, and GLB model viewing. See [media setup](docs/getting-started.md#choose-an-image-source).
 - **Diagrams:** optional editable ERDs and Mermaid flowcharts, sequence, class,
   state, and ER diagrams, with visual controls and conversion. See [Diagrams](plugin-packages/diagrams/README.md).
 - **Image bindings:** collect existing MediaTools operation IDs into canvas or

@@ -19,3 +19,5 @@ Canvas documents store only the root ID and a slash-separated relative path. Abs
 Supported formats are PNG, JPEG, WebP, GIF, and AVIF. Files are linked rather than copied: a fresh resource request reads the current bytes from disk. Removing access to a file leaves the node intact and reports an unavailable-resource diagnostic.
 
 The service account running AgentCanvas must have read access to every configured root. An empty `roots` array is safe and disables placement until an administrator adds a root.
+
+The [video extension](../video/README.md) uses these same roots, size limits and resource lifetimes through `agentcanvas.filesystem-video@1.0.0` to read MP4, WebM and GIF files. Image nodes continue to admit only the raster formats above.

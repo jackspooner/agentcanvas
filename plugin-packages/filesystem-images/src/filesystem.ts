@@ -12,6 +12,12 @@ const MIME_TYPES = new Map([
   ['.webp', 'image/webp']
 ]);
 
+const VIDEO_TYPES = new Map([
+  ['.gif', 'image/gif'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm']
+]);
+
 interface ResolvedImage {
   canonicalPath: string;
   mimeType: string;
@@ -24,7 +30,7 @@ function containedBy(root: string, candidate: string): boolean {
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-export function normalizeRelativeImagePath(value: unknown): string {
+export function normalizeRelativeImagePath(value: unknown, types = MIME_TYPES): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
     throw new Error('filesystem image path must be a non-empty relative path');
   }
@@ -38,8 +44,8 @@ export function normalizeRelativeImagePath(value: unknown): string {
   ) {
     throw new Error('filesystem image path must be normalized, slash-separated, and relative');
   }
-  if (!MIME_TYPES.has(path.extname(value).toLowerCase())) {
-    throw new Error('filesystem image must use png, jpeg, webp, gif, or avif');
+  if (!types.has(path.extname(value).toLowerCase())) {
+    throw new Error(`filesystem media must use one of ${[...types.keys()].join(', ')}`);
   }
   return value;
 }
@@ -82,7 +88,8 @@ export class FileSystemImageSourceResolver {
     private readonly roots: ReadonlyMap<string, string>,
     private readonly contentMaxBytes: number,
     private readonly resourceTtlMs: number,
-    private readonly resources: SnapshotResourcesCapabilityV1
+    private readonly resources: SnapshotResourcesCapabilityV1,
+    private readonly types = MIME_TYPES
   ) {}
 
   static async create(
@@ -101,6 +108,16 @@ export class FileSystemImageSourceResolver {
 
   listRoots(): readonly { id: string }[] {
     return Object.freeze([...this.roots.keys()].sort().map((id) => Object.freeze({ id })));
+  }
+
+  forVideos(): FileSystemImageSourceResolver {
+    return new FileSystemImageSourceResolver(
+      this.roots,
+      this.contentMaxBytes,
+      this.resourceTtlMs,
+      this.resources,
+      VIDEO_TYPES
+    );
   }
 
   async fromPath(absolutePath: string, rootId: string, signal: AbortSignal): Promise<FileSystemImageSource> {
@@ -124,7 +141,7 @@ export class FileSystemImageSourceResolver {
     if (typeof input.rootId !== 'string' || !this.roots.has(input.rootId)) {
       throw new Error('filesystem image source root is not allowlisted');
     }
-    return { rootId: input.rootId, path: normalizeRelativeImagePath(input.path) };
+    return { rootId: input.rootId, path: normalizeRelativeImagePath(input.path, this.types) };
   }
 
   async resource(sourceValue: unknown, signal: AbortSignal): Promise<OpaqueResourceHandle & { byteLength: number }> {
@@ -155,14 +172,14 @@ export class FileSystemImageSourceResolver {
     signal.throwIfAborted();
     const root = this.roots.get(source.rootId);
     if (!root) throw new Error('filesystem image source root is not allowlisted');
-    const relativePath = normalizeRelativeImagePath(source.path);
+    const relativePath = normalizeRelativeImagePath(source.path, this.types);
     const candidate = path.resolve(root, ...relativePath.split('/'));
     const canonicalPath = await fs.realpath(candidate);
     if (!containedBy(root, canonicalPath)) throw new Error('filesystem image resolves outside its allowlisted root');
     const stat = await fs.stat(canonicalPath);
     if (!stat.isFile()) throw new Error('filesystem image source is not a regular file');
     if (stat.size > this.contentMaxBytes) throw new Error('filesystem image exceeds configured byte limit');
-    const mimeType = MIME_TYPES.get(path.extname(canonicalPath).toLowerCase());
+    const mimeType = this.types.get(path.extname(canonicalPath).toLowerCase());
     if (!mimeType) throw new Error('filesystem image type is not allowed');
     signal.throwIfAborted();
     return { canonicalPath, mimeType, byteLength: stat.size, mtimeMs: stat.mtimeMs };

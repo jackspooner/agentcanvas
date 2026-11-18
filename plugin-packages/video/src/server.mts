@@ -1,11 +1,11 @@
 import type {
   AgentCanvasServerPlugin,
-  AssetsCapabilityV1,
+  FilesystemVideoCapabilityV1,
   CanvasElement,
   JsonObject,
-  PluginValidationIssue,
   ServerPluginHost
 } from '@agentcanvas/plugin-sdk';
+import { FILESYSTEM_VIDEO_CAPABILITY } from '@agentcanvas/plugin-sdk';
 import { videoData } from './data.js';
 import { importLegacyVideo } from './legacy.js';
 import { resourceProjection } from './resources.js';
@@ -17,21 +17,22 @@ function optionalNumber(input: JsonObject, key: string): number | null | undefin
   return typeof value === 'number' || value === null ? value : undefined;
 }
 
-function referenceIssues(capability: AssetsCapabilityV1, value: unknown, path: string): PluginValidationIssue[] {
-  try {
-    capability.validateReference(value);
-    return [];
-  } catch {
-    return [{ path, code: 'asset_reference_invalid', message: 'asset reference is invalid' }];
-  }
-}
-
 const plugin: AgentCanvasServerPlugin = {
   activate(host: ServerPluginHost) {
-    const assets = host.consumeCapability<AssetsCapabilityV1>('agentcanvas.assets', '^1.0.0').get();
+    const files = host.consumeCapability<FilesystemVideoCapabilityV1>(FILESYSTEM_VIDEO_CAPABILITY, '^1.0.0').get();
     host.registerElementType({
       name: 'video',
-      schemaVersion: 1,
+      schemaVersion: 2,
+      schemaMigrations: [
+        {
+          fromVersion: 1,
+          toVersion: 2,
+          migrate: (data, style) => ({
+            data: structuredClone(data),
+            ...(style === null ? {} : { style: structuredClone(style) })
+          })
+        }
+      ],
       dataSchema: videoDataSchema,
       styleSchema: videoStyleSchema,
       defaultFrame: { width: 480, height: 270 },
@@ -39,10 +40,19 @@ const plugin: AgentCanvasServerPlugin = {
       snapshot: 'supported',
       validate(element) {
         const data = videoData(element);
-        return [
-          ...referenceIssues(assets, data.assetRef, '/data/assetRef'),
-          ...(data.posterAssetRef ? referenceIssues(assets, data.posterAssetRef, '/data/posterAssetRef') : [])
-        ];
+        if (!data.source) return [];
+        try {
+          files.validateSource(data.source);
+          return [];
+        } catch {
+          return [
+            {
+              path: '/data/source',
+              code: 'video_source_invalid',
+              message: 'Choose an MP4, WebM or GIF within a configured filesystem root.'
+            }
+          ];
+        }
       },
       summarize(element) {
         const data = videoData(element);
@@ -53,28 +63,23 @@ const plugin: AgentCanvasServerPlugin = {
       },
       async resolve(element, context) {
         const data = videoData(element);
-        try {
-          const source = await assets.contentHandle(data.assetRef, context.signal);
-          if (!source.mimeType.toLowerCase().startsWith('video/')) throw new TypeError('video MIME type required');
-          const runtime: JsonObject = { source: resourceProjection(source) };
-          const diagnostics = [];
-          if (data.posterAssetRef) {
-            try {
-              const poster = await assets.contentHandle(data.posterAssetRef, context.signal);
-              if (!poster.mimeType.toLowerCase().startsWith('image/')) throw new TypeError('image MIME type required');
-              runtime.poster = resourceProjection(poster);
-            } catch {
-              diagnostics.push({
-                code: 'video_poster_resolution_failed',
-                severity: 'warning' as const,
-                message: 'The video poster could not be resolved.',
-                retryable: true,
+        if (!data.source)
+          return {
+            runtime: {} as JsonObject,
+            diagnostics: [
+              {
+                code: 'video_source_legacy',
+                severity: 'warning',
+                message: 'Relink this video to a file in a configured filesystem root.',
+                retryable: false,
                 pluginId: 'agentcanvas.video',
                 elementId: element.id
-              });
-            }
-          }
-          return { runtime, diagnostics };
+              }
+            ]
+          };
+        try {
+          const source = await files.resource(data.source, context.signal);
+          return { runtime: { source: resourceProjection(source) } as JsonObject };
         } catch {
           return {
             runtime: {},
@@ -96,26 +101,26 @@ const plugin: AgentCanvasServerPlugin = {
     host.registerTool({
       name: 'place',
       title: 'Place video',
-      description: 'Place an Assets-2 video on a canvas.',
+      description:
+        'Place an MP4, WebM or animated GIF from a configured filesystem root. Starts playing muted by default. Use autoplay=false to start paused.',
       inputSchema: placeVideoInputSchema,
       outputSchema: mutationOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       async invoke(input, context) {
         const canvasId = input.canvasId as string;
+        const source = files.validateSource(input.source);
         const data: JsonObject = {
-          assetRef: assets.validateReference(input.assetRef),
+          source,
           controls: typeof input.controls === 'boolean' ? input.controls : true,
-          autoplay: typeof input.autoplay === 'boolean' ? input.autoplay : false,
-          loop: typeof input.loop === 'boolean' ? input.loop : false,
-          muted: typeof input.muted === 'boolean' ? input.muted : false
+          autoplay: input.autoplay !== false,
+          loop: typeof input.loop === 'boolean' ? input.loop : source.path.toLowerCase().endsWith('.gif'),
+          muted: input.muted !== false
         };
         for (const key of ['caption', 'alt'] as const) if (input[key] !== undefined) data[key] = input[key];
-        if (input.posterAssetRef !== undefined)
-          data.posterAssetRef = input.posterAssetRef === null ? null : assets.validateReference(input.posterAssetRef);
         const element: CanvasElement = {
           id: typeof input.id === 'string' ? input.id : crypto.randomUUID(),
           type: 'agentcanvas.video/video',
-          schemaVersion: 1,
+          schemaVersion: 2,
           x: input.x as number,
           y: input.y as number,
           width: optionalNumber(input, 'width') ?? 480,

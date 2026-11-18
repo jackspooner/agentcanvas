@@ -22,6 +22,11 @@ export default defineConfig({
       name: 'diagrams-live',
       testMatch: '**/diagrams.spec.ts',
       use: { baseURL: 'http://127.0.0.1:23175' }
+    },
+    {
+      name: 'video-live',
+      testMatch: '**/video.spec.ts',
+      use: { baseURL: 'http://127.0.0.1:23175' }
     }
   ],
   webServer: [

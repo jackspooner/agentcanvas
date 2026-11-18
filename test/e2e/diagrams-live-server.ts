@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { STANDARD_PLUGINS } from '../../src/cli/openapi.js';
@@ -12,8 +12,16 @@ await mkdir(tempBase, { recursive: true });
 const tempRoot = await mkdtemp(path.join(tempBase, 'diagrams-e2e-'));
 const pluginsRoot = path.join(tempRoot, 'plugins');
 await mkdir(pluginsRoot);
-for (const id of [...STANDARD_PLUGINS, 'agentcanvas.diagrams'])
+for (const id of [...STANDARD_PLUGINS, 'agentcanvas.diagrams', 'agentcanvas.filesystem-images', 'agentcanvas.video'])
   await cp(path.join(repositoryRoot, 'dist', 'plugin-catalog', id), path.join(pluginsRoot, id), { recursive: true });
+await writeFile(
+  path.join(pluginsRoot, 'agentcanvas.filesystem-images', 'plugin.config.json'),
+  JSON.stringify({
+    roots: [{ id: 'fixtures', path: path.join(import.meta.dirname, 'fixture', 'videos') }],
+    contentMaxBytes: 1024 * 1024,
+    resourceTtlMs: 60000
+  })
+);
 const runtime = await createV2Runtime({
   pluginsRoot,
   databasePath: path.join(tempRoot, 'diagrams.sqlite'),

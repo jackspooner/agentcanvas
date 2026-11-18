@@ -8,7 +8,11 @@ import type {
   ServerPluginHost,
   SnapshotResourcesCapabilityV1
 } from '@agentcanvas/plugin-sdk';
-import { FILESYSTEM_IMAGE_ADMISSION_CAPABILITY, IMAGE_SOURCES_CAPABILITY } from '@agentcanvas/plugin-sdk';
+import {
+  FILESYSTEM_IMAGE_ADMISSION_CAPABILITY,
+  FILESYSTEM_VIDEO_CAPABILITY,
+  IMAGE_SOURCES_CAPABILITY
+} from '@agentcanvas/plugin-sdk';
 import { fileSystemImageData } from './contracts.js';
 import { FileSystemImageSourceResolver, normalizeRelativeImagePath, readFileSystemImagesConfig } from './filesystem.js';
 import {
@@ -84,6 +88,11 @@ const plugin: AgentCanvasServerPlugin = {
       provider: 'agentcanvas.filesystem-images',
       validateReference: (value) => sourceResolver.validateSource(value) as unknown as JsonObject,
       resolve: (reference, signal) => sourceResolver.resource(reference, signal)
+    });
+    host.provideCapability({
+      name: FILESYSTEM_VIDEO_CAPABILITY,
+      version: '1.0.0',
+      value: sourceResolver.forVideos()
     });
     host.provideCapability({
       name: FILESYSTEM_IMAGE_ADMISSION_CAPABILITY,

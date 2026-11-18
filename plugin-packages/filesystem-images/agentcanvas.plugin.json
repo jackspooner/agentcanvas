@@ -1,7 +1,7 @@
 {
   "apiVersion": "agentcanvas.plugin/v1",
   "id": "agentcanvas.filesystem-images",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "displayName": "Filesystem images",
   "description": "Optional image nodes backed by files below administrator-allowlisted local roots.",
   "license": "MIT",
@@ -19,7 +19,8 @@
   },
   "provides": {
     "capabilities": {
-      "agentcanvas.filesystem-image-admission": "1.0.0"
+      "agentcanvas.filesystem-image-admission": "1.0.0",
+      "agentcanvas.filesystem-video": "1.0.0"
     }
   },
   "permissions": ["canvas.read", "canvas.mutate-own", "filesystem.read", "diagnostics.emit"],

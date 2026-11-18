@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { AssetsCapabilityV1, ServerPluginHost } from '@agentcanvas/plugin-sdk';
+import type { ElementTypeDescriptor, ServerPluginHost } from '@agentcanvas/plugin-sdk';
 import { validatePluginManifestStructure } from '@agentcanvas/plugin-testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { importLegacyVideo } from '../src/legacy.js';
@@ -14,26 +14,31 @@ describe('video plugin', () => {
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'agentcanvas.plugin.json'), 'utf8'));
     expect(validatePluginManifestStructure(manifest)).toEqual({ ok: true, issues: [] });
     const registrations = { elements: [] as string[], tools: [] as string[], migrations: [] as string[] };
-    const assets = {
-      validateReference: (value: unknown) => value,
-      contentHandle: vi.fn(),
-      details: vi.fn(),
-      boundedJson: vi.fn(),
-      providerStatus: vi.fn()
-    } as unknown as AssetsCapabilityV1;
+    const files = { validateSource: vi.fn(), resource: vi.fn() };
+    const registered: ElementTypeDescriptor[] = [];
     const host = {
-      registerElementType: (item: { name: string }) => registrations.elements.push(item.name),
+      registerElementType: (item: ElementTypeDescriptor) => {
+        registered.push(item);
+        registrations.elements.push(item.name);
+      },
       registerTool: (item: { name: string }) => registrations.tools.push(item.name),
       registerMigration: (item: { name: string }) => registrations.migrations.push(item.name),
       registerProcedure: vi.fn(),
       provideCapability: vi.fn(),
-      consumeCapability: () => ({ get: () => assets }),
+      consumeCapability: () => ({ get: () => files }),
       config: {},
       kv: {},
       diagnostics: { emit: vi.fn() }
     } as unknown as ServerPluginHost;
     await plugin.activate(host);
     expect(registrations).toEqual({ elements: ['video'], tools: ['place'], migrations: ['legacy-video-v1'] });
+    const legacy = importLegacyVideo({ id: 'old', type: 'video', x: 0, y: 0, assetRef: ref }).element;
+    const migration = registered[0].schemaMigrations?.[0];
+    expect(migration).toMatchObject({ fromVersion: 1, toVersion: 2 });
+    expect(migration?.migrate(legacy.data, { borderRadius: 3 })).toEqual({
+      data: legacy.data,
+      style: { borderRadius: 3 }
+    });
   });
 
   it('imports playback defaults and audits runtime-only fields', () => {
